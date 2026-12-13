@@ -678,7 +678,7 @@ function clearSession(){API.token=null;API.queue=[];TK.clear();applyData({});}
 function enterApp(uid){const x=uObj(uid),cur=nowISO().slice(0,7);
   // Mọi trang có chọn tháng (cả báo cáo) mặc định mở tháng hiện tại; vẫn chọn tháng khác được
   const per=pObj(cur)?cur:(periods.filter(p=>p.id<=cur).at(-1)?.id||periods[0]?.id||cur);
-  Object.assign(S,{user:uid,loginErr:'',loginBusy:false,view:!x.evaluated?(isApprover(x)?'tqdv':'giao'):hasBoth(x)&&sideGet()==='org'?'tqdv':meHome(),lastV:null,period:per,thTo:'*',rep:{period:per,to:'*',who:'*'}});S.giao.period=per;
+  Object.assign(S,{user:uid,loginErr:'',loginBusy:false,view:(!x.evaluated||isAgg(x))?(isApprover(x)?'tqdv':'giao'):hasBoth(x)&&sideGet()==='org'?'tqdv':meHome(),lastV:null,period:per,thTo:'*',rep:{period:per,to:'*',who:'*'}});S.giao.period=per;
   autoRepeat();
   toast(`Xin chào ${x.name}.`);render();}
 // Nạp lại dữ liệu mới nhất (người khác vừa duyệt, vừa giao việc…) khi không có thay đổi đang chờ lưu
@@ -768,8 +768,11 @@ function inScope(uid,p=S.period,v=me()){if(!v)return false;if(v.isAdmin||uid===v
 // Duyệt: như phạm vi; việc của chính mình: tổ trưởng, tổ phó, người chốt tổng (Trưởng) và QTV được tự duyệt.
 const canApproveOwner=(uid,p=S.period,v=me())=>!!v&&(v.isAdmin||(uid===v.id?(roleKey(v)!=='cb'||isChotTong(v.id)):inScope(uid,p,v)));
 const isApprover=u=>!!u&&(u.isAdmin||roleKey(u)!=='cb'||isChotTong(u.id)||Object.values(settings.xepLoai||{}).includes(u.id)||ldTosOf(u.id).length>0);
+// Bản demo: Phó trưởng phụ trách tổ (không phải người chốt tổng) lấy điểm trung bình của cán bộ dưới quyền.
+const isAgg=u=>{u=typeof u==='string'?uObj(u):u;return !!u&&!u.isAdmin&&!isChotTong(u.id)&&ldTosOf(u.id).length>0;};
+const aggMembers=(uid,p=S.period)=>{const v=uObj(uid);return users.filter(x=>x.evaluated&&x.active!==false&&x.id!==uid&&!isAgg(x)&&inScope(x.id,p,v));};
 // Người được giao việc: QTV giao mọi người; tổ trưởng cả tổ; tổ phó cả nhóm (không gồm chính mình)
-const giaoBase=(p=curP())=>{const u=me();return evalUsers().filter(x=>u.isAdmin||(x.id!==u.id&&inScope(x.id,p,u)));};
+const giaoBase=(p=curP())=>{const u=me();return evalUsers().filter(x=>!isAgg(x)&&(u.isAdmin||(x.id!==u.id&&inScope(x.id,p,u))));};
 const canRate=(uid,p=S.period)=>{if(me().isAdmin)return true;if(isChotTong()&&uid!==S.user)return true;if(ratings[p+'|'+uid])return false;const r=raterOf(uid,p);return r&&r!==uid?r===S.user:canApproveOwner(uid,p);};
 const canEditRating=()=>me().isAdmin||isChotTong();
 function setRater(to,uid){const m=Object.assign({},settings.xepLoai||{});
@@ -829,7 +832,16 @@ const PC=30;
 // Điểm TB = Điểm chuẩn (40) ÷ số KPI (được giao + tự đăng ký).
 // Điểm KPI = 40 + TB × số KPI phát sinh hoàn thành − 2 × TB × số KPI không hoàn thành − TB/3 × số KPI không đảm bảo tiến độ; thấp nhất 0.
 // Điểm OKR = Σ (hệ số 1,5–5 × TB) cho mỗi OKR hoàn thành; OKR không hoàn thành không bị trừ.
+// Bản demo (13/12/2026): Phó trưởng phụ trách tổ không tự đăng ký KPI, OKR.
+// Điểm của Phó trưởng = trung bình điểm (KPI, OKR, tổng) của mọi cán bộ trong các tổ mình phụ trách.
 function calc(uid,p){
+  if(!isAgg(uid))return calc0(uid,p);
+  const ms=aggMembers(uid,p).map(x=>calc0(x.id,p)),k=ms.length,avg=f=>k?ms.reduce((s,c)=>s+c[f],0)/k:0;
+  const kpi=avg('kpi'),okr=avg('okr');
+  return {agg:true,members:k,n:0,tb:0,giao:0,dk:0,done:0,dat:0,vuot:0,miss:0,left:0,ps:0,cham:0,
+    okrN:ms.filter(c=>c.okrN).length,coefs:[],kpi,okr,total:kpi+okr,pc:PC,all:PC+kpi+okr,worst:avg('worst')};
+}
+function calc0(uid,p){
   const its=items.filter(i=>i.owner===uid&&i.period===p);
   const base=its.filter(i=>i.type==='KPI'&&i.src!=='ps');
   const n=base.length,tb=n?settings.base/n:0;
@@ -878,7 +890,7 @@ function periodPicker(){const y=S.period.slice(0,4),years=[...new Set(periods.ma
   return `<div class="pp"><label for="pyear">Năm</label><select id="pyear" class="py">${years.map(v=>`<option ${v===y?'selected':''}>${v}</option>`).join('')}</select>
     <label for="period">Tháng</label><select id="period" class="pm">${periods.filter(p=>p.id.startsWith(y)).map(p=>`<option value="${p.id}" ${p.id===S.period?'selected':''}>Tháng ${+p.id.slice(5)}${p.state==='closed'?' · đã chốt':''}</option>`).join('')}</select></div>`;}
 // ================= POPUP NHẮC HẠN ĐĂNG KÝ =================
-function dlNeed(){const u=me(),p=curP();if(!u||!u.evaluated||!isOpen(p))return null;
+function dlNeed(){const u=me(),p=curP();if(!u||!u.evaluated||isAgg(u)||!isOpen(p))return null;
   const its=items.filter(i=>i.owner===u.id&&i.period===p),noKpi=!its.some(i=>i.type==='KPI'&&i.src==='dk')&&!regLocked(p),noOkr=!its.some(i=>i.type==='OKR');
   return noKpi||noOkr?{p,noKpi,noOkr}:null;}
 function dlModal(){const d=dlNeed();if(!d||S.dlSeen[d.p]||S.view==='tknam')return '';
@@ -956,7 +968,7 @@ const LABEL={chuongtrinh:'Chương trình tháng',bcthang:'Báo cáo tháng',the
 // Menu chia 2 nhóm lớn: "Của tôi" (việc của bản thân) và "Quản lý đơn vị" (duyệt, theo dõi, quản trị).
 // Người có cả 2 vai trò thấy thanh chuyển ở đầu menu; người chỉ có 1 vai trò thấy đúng nhóm của mình.
 const ME_VIEWS=['tongquan','canam','chuongtrinh','bcthang','kpi','ps','okr','tknam'];
-const hasBoth=u=>!!u.evaluated&&isApprover(u);
+const hasBoth=u=>!!u.evaluated&&!isAgg(u)&&isApprover(u);
 const sideOf=v=>ME_VIEWS.includes(v)?'me':'org';
 const meHome=()=>thangDong()&&tnYear()?'tknam':'tongquan';
 function meGroups(){if(thangDong()&&tnYear())return [['Tổng kết năm',['tknam']]];return [['Tổng quan – Báo cáo',['tongquan','canam','chuongtrinh','bcthang']],['Nhập liệu',['kpi','ps','okr']],...(tnYear()?[['Tổng kết năm',['tknam']]]:[])];}
@@ -964,8 +976,8 @@ function orgGroups(u){const lead=u.isAdmin||roleKey(u)!=='cb'||ldTosOf(u.id).len
   const g=[['Tổng quan',['tqdv']],['Theo dõi & duyệt',['theodoi','duyet',...(lead?['giao']:[])]],['Xếp loại & báo cáo',['tonghop','bcdau','bccuoi','cndv',...(tnYear()?['tkdv']:[])]]];
   if(u.isAdmin)g.push(['Thiết lập hệ thống',['ky','phanquyen','thuvien','taikhoan','caidat']]);
   else if(roleKey(u)==='tt')g.push(['Tổ của tôi',['phanquyen']]);return g;}
-function navGroups(u){if(!isApprover(u))return meGroups();if(!u.evaluated)return orgGroups(u);return sideOf(S.view)==='me'?meGroups():orgGroups(u);}
-function allGroups(u){return [...(u.evaluated?meGroups():[]),...(isApprover(u)?orgGroups(u):[])];}
+function navGroups(u){if(!isApprover(u))return meGroups();if(!u.evaluated||isAgg(u))return orgGroups(u);return sideOf(S.view)==='me'?meGroups():orgGroups(u);}
+function allGroups(u){return [...(u.evaluated&&!isAgg(u)?meGroups():[]),...(isApprover(u)?orgGroups(u):[])];}
 const sideGet=()=>{try{return localStorage.getItem('kpi_side')==='org'?'org':'me';}catch(_){return 'me';}};
 const sideSet=s=>{try{localStorage.setItem('kpi_side',s);}catch(_){}};
 function shell(){
@@ -1316,7 +1328,7 @@ function summary(){
         ${tos.length>1?`<select id="th-to" aria-label="Lọc nhóm"><option value="*">Tất cả nhóm</option>${tos.map(t=>`<option ${S.thTo===t?'selected':''}>${esc(t)}</option>`).join('')}</select>`:''}</div>
       <div class="tw"><table class="sumt"><thead><tr><th>Hạng</th><th>Cán bộ</th><th>Kết quả KPI</th><th class="n">Tổng điểm</th><th>Hệ thống đề xuất</th><th>Lý do đề xuất</th><th>Xếp loại chốt</th><th>Báo cáo tháng</th><th class="n">Đang chờ duyệt</th></tr></thead><tbody>
       ${rows.map(r=>`<tr><td class="rank ${r.rank===1?'top':''}">${r.rank}</td><td>${esc(r.x.name)}<div class="sub">${esc(r.x.to)} · ${esc(r.x.cv)}</div></td>
-        <td>${r.c.n?`<b>${r.c.done}/${r.c.n}</b> hoàn thành`:'<span class="sub">Chưa có KPI</span>'}<div class="sub">${[r.c.vuot?`${r.c.vuot} vượt chỉ tiêu`:'',r.c.miss?`<span class="neg">${r.c.miss} không hoàn thành</span>`:'',r.c.cham?`<span class="neg">${r.c.cham} chậm tiến độ</span>`:'',r.c.ps?`${r.c.ps} phát sinh`:''].filter(Boolean).join(' · ')||(r.c.n?`Điểm 1 KPI: ${num(r.c.tb)}`:'')}</div></td>
+        <td>${r.c.agg?`<b>Trung bình ${r.c.members} cán bộ</b> các tổ phụ trách<div class="sub">Không tự đăng ký KPI, OKR</div>`:r.c.n?`<b>${r.c.done}/${r.c.n}</b> hoàn thành`:'<span class="sub">Chưa có KPI</span>'}<div class="sub">${[r.c.vuot?`${r.c.vuot} vượt chỉ tiêu`:'',r.c.miss?`<span class="neg">${r.c.miss} không hoàn thành</span>`:'',r.c.cham?`<span class="neg">${r.c.cham} chậm tiến độ</span>`:'',r.c.ps?`${r.c.ps} phát sinh`:''].filter(Boolean).join(' · ')||(r.c.n?`Điểm 1 KPI: ${num(r.c.tb)}`:'')}</div></td>
         <td class="n"><b class="tot">${num(r.c.all)}</b><div class="sub">Phẩm chất ${num(r.c.pc)} + KPI ${num(r.c.kpi)} + OKR ${num(r.c.okr)}</div>${r.c.kpi<40?'<div class="sub neg">KPI dưới 40</div>':''}</td>
         <td><span class="chip c-${r.pr.code}" title="${RT[r.pr.code]}">${RTS[r.pr.code]}</span></td><td class="why2">${esc(r.pr.note)}</td>
         <td>${S.rateAsk&&S.rateAsk.u===r.x.id&&S.rateAsk.p===p?`<div class="stack" style="gap:6px"><span>Chốt <b>${RT[S.rateAsk.v]}</b>? Chốt xong chỉ Quản trị viên${settings.chotTong?' và người chốt tổng':''} sửa được.</span><div class="row" style="gap:6px"><button class="btn sm pri" data-act="rate-yes">Chốt</button><button class="btn sm ghost" data-act="rate-no">Hủy</button></div></div>`
@@ -1328,7 +1340,7 @@ function summary(){
 
 // ================= BÁO CÁO =================
 // Báo cáo: QTV cả đơn vị; tổ trưởng cả tổ; tổ phó cả nhóm (theo nhóm của tháng báo cáo)
-function repPeople(){let ppl=scope(S.rep.period);if(S.rep.to!=='*')ppl=ppl.filter(x=>x.to===S.rep.to);if(S.rep.who!=='*')ppl=ppl.filter(x=>x.id===S.rep.who);return ppl;}
+function repPeople(){let ppl=scope(S.rep.period).filter(x=>S.view!=='bcdau'||!isAgg(x));if(S.rep.to!=='*')ppl=ppl.filter(x=>x.to===S.rep.to);if(S.rep.who!=='*')ppl=ppl.filter(x=>x.id===S.rep.who);return ppl;}
 function repFilters(){
   const sc=scope(S.rep.period),tos=[...new Set(sc.map(x=>x.to))],multi=sc.length>1;
   return `<section class="panel pad"><div class="row">
@@ -1533,7 +1545,7 @@ function giaoModal(){
 // ================= THEO DÕI NHẬP LIỆU (QTV + quản lý) =================
 const curP=()=>nowISO().slice(0,7);
 function tdRows(p){
-  return scope(p).map(x=>{const its=items.filter(i=>i.owner===x.id&&i.period===p);
+  return scope(p).filter(x=>!isAgg(x)).map(x=>{const its=items.filter(i=>i.owner===x.id&&i.period===p);
     const dk=its.filter(i=>i.type==='KPI'&&i.src==='dk').length,giao=its.filter(i=>i.type==='KPI'&&i.src==='giao').length,okr=its.filter(i=>i.type==='OKR').length;
     const last=its.filter(i=>i.src!=='giao').map(i=>i.created).sort().at(-1)||'';
     const rem=reminders.filter(r=>r.uid===x.id&&r.period===p).at(-1);
