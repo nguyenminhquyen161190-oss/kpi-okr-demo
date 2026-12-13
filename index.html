@@ -726,7 +726,8 @@ const LV={dat:'Đạt chỉ tiêu',vuot:'Vượt chỉ tiêu'};
 // Vai trò (08/12/2026): Quản trị viên (isAdmin) > Tổ trưởng (tt) > Tổ phó (nt) > Cán bộ (cb). 'ql' cũ coi như Tổ phó.
 const ROLES={cb:'Cán bộ',nt:'Tổ phó',tt:'Tổ trưởng'};
 const roleKey=u=>{const r=(u&&u.role)||'cb';return r==='ql'?'nt':ROLES[r]?r:'cb';};
-const roleOf=u=>u.isAdmin?'Quản trị viên':ROLES[roleKey(u)];
+// Lãnh đạo (chức vụ Trưởng, Phó) không thuộc tổ: ghi theo chức vụ thay cho "Cán bộ"
+const roleOf=u=>u.isAdmin?'Quản trị viên':roleKey(u)==='cb'&&(u.cv==='Trưởng'||u.cv==='Phó')?(u.cv==='Phó'?'Phó trưởng':'Trưởng')+' Công an phường':ROLES[roleKey(u)];
 const toName=t=>t||'Chưa có nhóm';
 // Dòng mô tả phạm vi ở đầu các trang quản lý
 const scopeText=()=>{const u=me(),m=memberAt(u,curP()),ld=ldTosOf(u.id);return u.isAdmin?'Toàn đơn vị':isChotTong(u.id)?'Toàn đơn vị (người chốt tổng)':ld.length?'Phụ trách '+ld.join(', '):roleKey(u)==='tt'?'Cả '+(m.toCT||'tổ'):roleKey(u)==='nt'?'Cán bộ '+toName(m.to):'Những người đồng chí phụ trách';};
@@ -996,7 +997,7 @@ function shell(){
     <aside class="side" aria-label="Menu chính">
       <div class="logo"><div class="mark">KO</div><div><b>KPI · OKR</b><span>Theo Hướng dẫn số 20</span></div></div>
       <nav aria-label="Chức năng">${groups}${u.isAdmin&&DATA_URL?`<div class="ng"><a class="ni" href="${esc(DATA_URL)}" target="_blank" rel="noopener" style="text-decoration:none" title="Mở file Google Sheet chứa toàn bộ dữ liệu (tab mới)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 9v12"/></svg><span>Trang dữ liệu ↗</span></a></div>`:''}</nav>
-      <div class="sfoot"><div class="me"><div class="av">${esc(ini)}</div><div><div class="nm">${esc(u.name)}</div><div class="rl">${esc(roleOf(u))} · ${esc(u.to)}</div></div></div>
+      <div class="sfoot"><div class="me"><div class="av">${esc(ini)}</div><div><div class="nm">${esc(u.name)}</div><div class="rl">${esc(roleOf(u))}${u.to?' · '+esc(u.to):''}</div></div></div>
         <div class="sbtns"><button class="sbtn" data-act="pw-open">Đổi mật khẩu</button><button class="sbtn" data-act="logout">Đăng xuất</button></div></div>
     </aside>
     <div class="scrim" data-act="menu-close"></div>
